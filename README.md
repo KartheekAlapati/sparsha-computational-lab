@@ -30,6 +30,14 @@ Every algorithm runs on a deterministic TypeScript execution engine—no AI mode
 
 ---
 
+## Live & Verified Deployment
+
+- **Production HTTPS**: https://sparsha-computational-lab.vercel.app (no login or API keys required)
+- **Public Repository**: https://github.com/KartheekAlapati/sparsha-computational-lab
+- **Docker CI Verification**: Verified on `ubuntu-latest` via GitHub Actions ([Run 46127119589](https://github.com/KartheekAlapati/sparsha-computational-lab/actions/runs/46127119589))
+
+---
+
 ## Quick Start (Zero API Keys Required)
 
 ### Option 1: Docker Compose (Recommended for Judges)

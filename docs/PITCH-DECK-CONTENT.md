@@ -13,9 +13,9 @@
 ## Slide 3: Target Users & Addressable Market (Proposed Targets)
 - **Primary Users**: Blind and low-vision undergraduate/high-school CS students and coding-bootcamp learners in India.
 - **Secondary Users**: Inclusive CS educators and sighted collaborators (via toggleable collaborator view).
-- **Proposed Beneficiary Targets** *(planned impact targets, not yet measured)*:
-  - Phase 1 pilot target: 50–100 students across 2–3 Indian accessible-education partner institutions.
-  - Long-term target: 5,000+ students across Indian universities and CS training programs.
+- **Proposed Beneficiary Targets** *(explicit planning assumptions, not measured market statistics or actual adoption)*:
+  - Phase 1 pilot assumption: 50–100 students across 2–3 Indian accessible-education partner institutions.
+  - Long-term scale assumption: 5,000+ students across Indian universities and CS training programs.
 
 ## Slide 4: Research & Existing Alternatives
 - **Visual Algorithm Visualizers** (e.g., VisuAlgo): Rich visuals, but not designed for eyes-free voice-first prediction or Indian-language code-switching.
@@ -48,10 +48,10 @@
   - `npm run typecheck`: 0 errors.
   - `npm test`: 4/4 Vitest files, 14/14 tests passed.
   - `npm run build`: Production bundle built cleanly.
-  - `npx playwright test`: 2/2 E2E + `@axe-core/playwright` WCAG 2.2 AA scans passed (0 violations).
+  - `npx playwright test`: 2/2 E2E + `@axe-core/playwright` WCAG 2.2 AA scans passed (0 violations) locally and against live Vercel HTTPS (`https://sparsha-computational-lab.vercel.app`).
+  - **Docker Compose CI (`ubuntu-latest`)**: Passed (`docker compose up -d --build` without `.env`/secrets, `/health` check, and Playwright container tests).
 - **Pending (Not Yet Executed)**:
-  - Docker Compose execution on a Docker-enabled host (CI workflow `.github/workflows/ci.yml` configured; `docker` CLI unavailable on local Windows host).
-  - Genuine human microphone testing and blind/low-vision student usability testing (`docs/USER-TESTING.md`).
+  - Genuine human microphone testing and blind/low-vision NVDA usability testing (`docs/USER-TESTING.md`).
 
 ## Slide 10: Go-to-Market Strategy & Measurable Impact Targets
 - **Distribution**: Open-source public GitHub repository (`sparsha-computational-lab`), one-command `docker compose up` for labs, and HTTPS static deployment (Vercel) for zero-install classroom access.
