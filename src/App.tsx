@@ -1,141 +1,138 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sensoryEngine } from './audio/sensoryEngine';
-import { AlgorithmVisualizer } from './components/AlgorithmVisualizer';
-import { HelpCommandsDialog } from './components/HelpCommandsDialog';
 import { SensoryTutorialDialog } from './components/SensoryTutorialDialog';
-import { getCurrentState } from './engine/history';
+import { SettingsDialog } from './components/SettingsDialog';
+import { SpatialCanvas } from './components/SpatialCanvas';
 import {
-  createInitialRuntimeState,
-  dispatchRuntimeCommand,
-  getActiveCursor,
-  getActiveEvents,
-  type LabRuntimeState,
-} from './runtime/labController';
+  createInitialExplorationState,
+  dispatchSpatialCommand,
+  moveCursorToPoint,
+  switchScene,
+  type ExplorationOutcome,
+  type ExplorationState,
+} from './runtime/explorationController';
+import { EXAMPLE_SCENES } from './spatial/scenes';
 import {
   BrowserSpeechRecognitionProvider,
   type SpeechRecognitionErrorPayload,
 } from './speech/speechProvider';
 import type {
   AccessibilitySettings,
-  AudioSettings,
-  LanguageMode,
-} from './types/runtime';
+  ExperienceMode,
+  NormalizedPoint,
+  SensorySettings,
+} from './types/spatial';
 
 export function App() {
-  const [runtime, setRuntime] = useState<LabRuntimeState>(() => createInitialRuntimeState());
-  const [language, setLanguage] = useState<LanguageMode>('en-IN');
+  const [state, setState] = useState<ExplorationState>(() => createInitialExplorationState());
   const [commandInput, setCommandInput] = useState('');
-  const [micConfidence, setMicConfidence] = useState<number | null>(null);
-  const [micError, setMicError] = useState<string | null>(null);
+  const [micNotice, setMicNotice] = useState<string | null>(null);
 
-  const [audioSettings, setAudioSettings] = useState<AudioSettings>({
+  const [sensory, setSensory] = useState<SensorySettings>({
     volume: 0.85,
     speechRate: 1.0,
-    cueIntensity: 0.85,
+    audioIntensity: 0.85,
+    explorationSpeed: 1.0,
     monoMode: false,
+    vibrationEnabled: false,
     screenReaderMode: false,
   });
 
-  const [a11ySettings, setA11ySettings] = useState<AccessibilitySettings>({
+  const [a11y, setA11y] = useState<AccessibilitySettings>({
     eyesFreeMode: false,
     highContrast: false,
     reducedMotion: false,
     textScale: 100,
   });
 
-  const [tutorialOpen, setTutorialOpen] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
+  const [calibrationOpen, setCalibrationOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const commandInputRef = useRef<HTMLInputElement | null>(null);
   const speechProvider = useMemo(() => new BrowserSpeechRecognitionProvider(), []);
-  const speechSupported = useMemo(() => speechProvider.isSupported(), [speechProvider]);
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-high-contrast', String(a11ySettings.highContrast));
-    document.documentElement.setAttribute('data-reduced-motion', String(a11ySettings.reducedMotion));
-    document.documentElement.setAttribute('data-text-scale', String(a11ySettings.textScale));
-    document.documentElement.lang = language === 'te-IN' ? 'te' : 'en';
-  }, [a11ySettings, language]);
+    document.documentElement.setAttribute('data-high-contrast', String(a11y.highContrast));
+    document.documentElement.setAttribute('data-reduced-motion', String(a11y.reducedMotion));
+    document.documentElement.setAttribute('data-text-scale', String(a11y.textScale));
+  }, [a11y]);
+
+  const applyOutcome = useCallback(
+    (outcome: ExplorationOutcome) => {
+      if (outcome.pauseSpeechOnly) {
+        sensoryEngine.pauseSpeech();
+      } else {
+        if (outcome.cue) {
+          sensoryEngine.playCue(outcome.cue, sensory);
+        }
+        sensoryEngine.speak(outcome.spoken, sensory);
+      }
+      if (outcome.suggestKeyboardInput) {
+        window.setTimeout(() => commandInputRef.current?.focus(), 50);
+      }
+      return outcome.state;
+    },
+    [sensory]
+  );
 
   const runCommand = useCallback(
     (rawText: string) => {
       const trimmed = rawText.trim();
       if (!trimmed) return;
-
-      setMicError(null);
-      setRuntime((prev) => {
-        const outcome = dispatchRuntimeCommand(prev, trimmed);
-        if (outcome.shouldPauseSpeechOnly) {
-          sensoryEngine.pauseSpeech();
-        } else {
-          if (outcome.cue) {
-            sensoryEngine.playCue(outcome.cue, audioSettings);
-          }
-          sensoryEngine.speak(outcome.spoken, audioSettings, language);
-        }
-        if (outcome.suggestKeyboardFallback) {
-          window.setTimeout(() => commandInputRef.current?.focus(), 50);
-        }
-        return outcome.state;
-      });
+      setMicNotice(null);
+      setState((prev) => applyOutcome(dispatchSpatialCommand(prev, trimmed)));
     },
-    [audioSettings, language]
+    [applyOutcome]
   );
 
   const handleToggleMic = useCallback(async () => {
-    if (runtime.voiceState === 'Listening') {
+    if (state.voiceState === 'Listening') {
       speechProvider.stop();
-      setRuntime((prev) => ({ ...prev, voiceState: 'Idle' }));
+      setState((prev) => ({ ...prev, voiceState: 'Idle' }));
       return;
     }
 
-    // Pause speech output before activating microphone recognition
     sensoryEngine.pauseSpeech();
-    setMicError(null);
-    setMicConfidence(null);
+    setMicNotice(null);
 
-    await speechProvider.start(language, {
-      onStart: () => {
-        setRuntime((prev) => ({ ...prev, voiceState: 'Listening' }));
-      },
+    await speechProvider.start('en-IN', {
+      onStart: () => setState((prev) => ({ ...prev, voiceState: 'Listening' })),
       onResult: (payload) => {
-        setMicConfidence(payload.confidence);
-        setRuntime((prev) => ({ ...prev, voiceState: 'Processing' }));
+        setState((prev) => ({ ...prev, voiceState: 'Processing' }));
         runCommand(payload.transcript);
       },
       onError: (err: SpeechRecognitionErrorPayload) => {
-        setMicError(err.message);
-        setRuntime((prev) => {
+        setMicNotice(err.message);
+        setState((prev) => {
           const failures = prev.consecutiveFailures + 1;
           const msg =
             failures >= 2
-              ? `${err.message} Focusing the accessible command input for keyboard or Wispr Flow.`
+              ? `${err.message} Focusing the command input for keyboard or Wispr Flow dictation.`
               : err.message;
           sensoryEngine.playCue(
-            { type: 'invalid', description: 'Warning tone: speech recognition error.' },
-            audioSettings
+            { kind: 'clarification', point: prev.cursor, description: 'Speech recognition notice.' },
+            sensory
           );
-          sensoryEngine.speak(msg, audioSettings, language);
+          sensoryEngine.speak(msg, sensory);
           if (failures >= 2) {
             window.setTimeout(() => commandInputRef.current?.focus(), 50);
           }
           return {
             ...prev,
             voiceState: 'Clarification',
+            spokenFeedback: msg,
             consecutiveFailures: failures,
-            lastFeedback: msg,
           };
         });
       },
       onEnd: () => {
-        setRuntime((prev) =>
+        setState((prev) =>
           prev.voiceState === 'Listening' ? { ...prev, voiceState: 'Idle' } : prev
         );
       },
     });
-  }, [audioSettings, language, runCommand, runtime.voiceState, speechProvider]);
+  }, [runCommand, sensory, speechProvider, state.voiceState]);
 
-  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!e.altKey) return;
@@ -146,480 +143,403 @@ export function App() {
       } else if (key === 'r') {
         e.preventDefault();
         runCommand('repeat');
-      } else if (key === 'n') {
-        e.preventDefault();
-        runCommand('next step');
       } else if (key === 'z') {
         e.preventDefault();
-        runCommand('undo');
-      } else if (key === 'y') {
-        e.preventDefault();
-        runCommand('redo');
+        runCommand('go back');
       } else if (key === 'e') {
         e.preventDefault();
-        setA11ySettings((prev) => ({ ...prev, eyesFreeMode: !prev.eyesFreeMode }));
+        setA11y((p) => ({ ...p, eyesFreeMode: !p.eyesFreeMode }));
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleToggleMic, runCommand]);
 
-  const bstState = getCurrentState(runtime.bstTimeline);
-  const sortingState = getCurrentState(runtime.sortingTimeline);
-  const linkedListState = getCurrentState(runtime.linkedListTimeline);
-  const events = getActiveEvents(runtime);
-  const cursor = getActiveCursor(runtime);
+  const handleExplorePoint = (point: NormalizedPoint) => {
+    setState((prev) => applyOutcome(moveCursorToPoint(prev, point)));
+  };
+
+  const handleModeChange = (mode: ExperienceMode) => {
+    const cmd =
+      mode === 'explore-scene'
+        ? 'explore scene'
+        : mode === 'experience-shapes'
+          ? 'experience shapes'
+          : 'spatial discovery';
+    runCommand(cmd);
+  };
 
   return (
-    <div className="app-shell">
-      <a href="#main-workspace" className="skip-link">
-        Skip to main laboratory workspace
+    <div className="shell">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
       </a>
 
-      <header className="lab-header">
-        <div className="lab-brand">
-          <h1>SPARSHA</h1>
-          <p>Eyes-Free Computational Laboratory &middot; Deterministic Voice-First CS Learning</p>
+      <header className="topbar">
+        <div className="brand-mark">
+          <h1 className="brand-title">SPARSHA</h1>
+          <p className="brand-tagline">Experience beyond sight.</p>
         </div>
 
-        <div className="header-actions">
-          <label htmlFor="language-select" className="sr-only">
-            Voice Language
-          </label>
-          <select
-            id="language-select"
-            className="select-control"
-            aria-label="Voice recognition and feedback language"
-            value={language}
-            onChange={(e) => setLanguage(e.target.value as LanguageMode)}
-          >
-            <option value="en-IN">Indian English (en-IN)</option>
-            <option value="te-en">Telugu-English Mixed</option>
-            <option value="te-IN">Telugu (te-IN)</option>
-          </select>
-
+        <nav className="row-wrap" aria-label="Primary Controls">
+          {state.view === 'workspace' && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setState((p) => ({ ...p, view: 'landing' }))}
+            >
+              Overview
+            </button>
+          )}
           <button
             type="button"
-            className={`btn ${a11ySettings.eyesFreeMode ? 'btn-active' : ''}`}
-            aria-pressed={a11ySettings.eyesFreeMode}
-            onClick={() =>
-              setA11ySettings((prev) => ({ ...prev, eyesFreeMode: !prev.eyesFreeMode }))
-            }
+            className={`btn ${a11y.eyesFreeMode ? 'btn-active' : ''}`}
+            aria-pressed={a11y.eyesFreeMode}
+            onClick={() => setA11y((p) => ({ ...p, eyesFreeMode: !p.eyesFreeMode }))}
           >
-            {a11ySettings.eyesFreeMode ? 'Eyes-Free: ON' : 'Eyes-Free Mode'}
+            {a11y.eyesFreeMode ? 'Eyes-Free: ON' : 'Eyes-Free Mode'}
           </button>
-
-          <button type="button" className="btn" onClick={() => setTutorialOpen(true)}>
-            Sensory Tutorial
+          <button type="button" className="btn" onClick={() => setCalibrationOpen(true)}>
+            Calibration
           </button>
-
-          <button type="button" className="btn" onClick={() => setHelpOpen(true)}>
-            Help &amp; Commands
+          <button type="button" className="btn" onClick={() => setSettingsOpen(true)}>
+            Settings
           </button>
-        </div>
+        </nav>
       </header>
 
-      <nav className="panel" aria-label="Laboratory Selection">
-        <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-          <div className="nav-tabs" role="tablist" aria-label="Computational Laboratories">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={runtime.activeLab === 'bst'}
-              className={`btn ${runtime.activeLab === 'bst' ? 'btn-active' : ''}`}
-              onClick={() => runCommand('open tree laboratory')}
-            >
-              Binary Search Tree Lab
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={runtime.activeLab === 'sorting'}
-              className={`btn ${runtime.activeLab === 'sorting' ? 'btn-active' : ''}`}
-              onClick={() => runCommand('open sorting laboratory')}
-            >
-              Sorting Lab
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={runtime.activeLab === 'linked-list'}
-              className={`btn ${runtime.activeLab === 'linked-list' ? 'btn-active' : ''}`}
-              onClick={() => runCommand('open linked list laboratory')}
-            >
-              Linked List Lab
-            </button>
-          </div>
-          <span className="badge" aria-label={`Voice state: ${runtime.voiceState}`}>
-            State: {runtime.voiceState}
-          </span>
-        </div>
-      </nav>
-
-      <main id="main-workspace" className="workspace-grid">
-        <div className="stack">
-          <section className="panel" aria-label="Voice and Command Controls">
-            <h2>Voice &amp; Dictation Command Console</h2>
-
-            <div className="status-banner" role="status" aria-live="polite" aria-atomic="true">
-              <div className="status-meta">
-                <span>Step: {cursor}</span>
-                {runtime.lastTranscript && (
-                  <span>Recognized input: &ldquo;{runtime.lastTranscript}&rdquo;</span>
-                )}
-                {runtime.lastInterpretedCommand && (
-                  <span>Interpreted command: {runtime.lastInterpretedCommand}</span>
-                )}
-                {micConfidence !== null && (
-                  <span>Provider confidence: {Math.round(micConfidence * 100)}%</span>
-                )}
+      <main id="main-content">
+        {state.view === 'landing' ? (
+          <section className="landing-grid" aria-label="SPARSHA Introduction">
+            <div>
+              <h2 className="hero-title">Experience beyond sight.</h2>
+              <p className="hero-subtitle">
+                Explore shapes, spaces and visual information through voice and sound.
+              </p>
+              <div className="hero-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-mic"
+                  onClick={() => runCommand('start exploring')}
+                >
+                  Start exploring
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-mic"
+                  onClick={() => {
+                    setState((prev) => applyOutcome(switchScene(prev, 'living-room', 'explore-scene')));
+                    setCalibrationOpen(true);
+                  }}
+                >
+                  Experience a guided demo
+                </button>
               </div>
-              <p style={{ margin: 0, fontWeight: 600 }}>{runtime.lastFeedback}</p>
-              {runtime.lastCue && (
-                <p className="disclosure-note">Audio cue: {runtime.lastCue.description}</p>
-              )}
-              {micError && (
-                <p className="disclosure-note" style={{ color: 'var(--danger)' }}>
-                  Microphone notice: {micError}
-                </p>
-              )}
+              <p className="hero-note">
+                Designed for blind and low-vision learners across India to investigate spatial
+                relationships, object boundaries, and geometry independently. Intended for digital
+                spatial exploration—not physical obstacle avoidance or navigation.
+              </p>
             </div>
 
-            {runtime.pendingConfirmation && (
-              <div
-                className="status-banner"
-                style={{ marginTop: '0.75rem', borderLeftColor: 'var(--warning)' }}
-                role="region"
-                aria-label="Pending Confirmation"
-              >
-                <p style={{ margin: '0 0 0.5rem', fontWeight: 600 }}>
-                  {runtime.pendingConfirmation.prompt}
-                </p>
+            <div className="concept-panel">
+              <p className="meta-line" style={{ marginTop: 0, marginBottom: '0.75rem' }}>
+                Interactive spatial preview — activate any region to hear directional sound:
+              </p>
+              <svg viewBox="0 0 360 240" width="100%" role="group" aria-label="Spatial sound preview">
+                <title>Interactive Spatial Audio Concept</title>
+                <circle cx={180} cy={120} r={96} fill="none" stroke="#334155" strokeWidth={1.5} />
+                <circle cx={180} cy={120} r={54} fill="none" stroke="#334155" strokeWidth={1.5} />
+                <g
+                  role="button"
+                  tabIndex={0}
+                  aria-label="Hear left object sound"
+                  style={{ cursor: 'pointer' }}
+                  onClick={() =>
+                    sensoryEngine.playCue(
+                      { kind: 'enter-object', point: { x: 0.2, y: 0.5 }, description: 'Left sound' },
+                      sensory
+                    )
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      sensoryEngine.playCue(
+                        { kind: 'enter-object', point: { x: 0.2, y: 0.5 }, description: 'Left sound' },
+                        sensory
+                      );
+                    }
+                  }}
+                >
+                  <circle cx={78} cy={120} r={22} fill="rgba(56, 189, 248, 0.2)" stroke="#38bdf8" strokeWidth={2} />
+                  <text x={78} y={125} textAnchor="middle" fill="#f8fafc" fontSize="13" fontWeight="700">
+                    Left
+                  </text>
+                </g>
+                <g
+                  role="button"
+                  tabIndex={0}
+                  aria-label="Hear centre object sound"
+                  style={{ cursor: 'pointer' }}
+                  onClick={() =>
+                    sensoryEngine.playCue(
+                      { kind: 'enter-object', point: { x: 0.5, y: 0.35 }, description: 'Centre sound' },
+                      sensory
+                    )
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      sensoryEngine.playCue(
+                        { kind: 'enter-object', point: { x: 0.5, y: 0.35 }, description: 'Centre sound' },
+                        sensory
+                      );
+                    }
+                  }}
+                >
+                  <rect x={150} y={82} width={60} height={44} rx={6} fill="rgba(251, 191, 36, 0.22)" stroke="#fbbf24" strokeWidth={2} />
+                  <text x={180} y={109} textAnchor="middle" fill="#f8fafc" fontSize="13" fontWeight="700">
+                    Centre
+                  </text>
+                </g>
+                <g
+                  role="button"
+                  tabIndex={0}
+                  aria-label="Hear right corner sound"
+                  style={{ cursor: 'pointer' }}
+                  onClick={() =>
+                    sensoryEngine.playCue(
+                      { kind: 'corner', point: { x: 0.82, y: 0.65 }, description: 'Right corner' },
+                      sensory
+                    )
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      sensoryEngine.playCue(
+                        { kind: 'corner', point: { x: 0.82, y: 0.65 }, description: 'Right corner' },
+                        sensory
+                      );
+                    }
+                  }}
+                >
+                  <polygon points="282,96 308,144 256,144" fill="rgba(52, 211, 153, 0.2)" stroke="#34d399" strokeWidth={2} />
+                  <text x={282} y={136} textAnchor="middle" fill="#f8fafc" fontSize="12" fontWeight="700">
+                    Right
+                  </text>
+                </g>
+              </svg>
+            </div>
+          </section>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+            {/* Mode & Scene Bar */}
+            <section className="surface" aria-label="Experience and Scene Selection">
+              <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
+                <div className="row-wrap" role="tablist" aria-label="SPARSHA Experiences">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={state.mode === 'explore-scene'}
+                    className={`btn ${state.mode === 'explore-scene' ? 'btn-active' : ''}`}
+                    onClick={() => handleModeChange('explore-scene')}
+                  >
+                    Explore a Scene
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={state.mode === 'experience-shapes'}
+                    className={`btn ${state.mode === 'experience-shapes' ? 'btn-active' : ''}`}
+                    onClick={() => handleModeChange('experience-shapes')}
+                  >
+                    Experience Shapes
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={state.mode === 'spatial-discovery'}
+                    className={`btn ${state.mode === 'spatial-discovery' ? 'btn-active' : ''}`}
+                    onClick={() => handleModeChange('spatial-discovery')}
+                  >
+                    Spatial Discovery
+                  </button>
+                </div>
+
                 <div className="row-wrap">
+                  <label htmlFor="scene-select" className="sr-only">
+                    Select Example Scene
+                  </label>
+                  <select
+                    id="scene-select"
+                    className="select-input"
+                    aria-label="Select Example Scene"
+                    value={state.scene.id}
+                    onChange={(e) =>
+                      setState((prev) => applyOutcome(switchScene(prev, e.target.value)))
+                    }
+                  >
+                    {EXAMPLE_SCENES.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </section>
+
+            {state.mode === 'spatial-discovery' && (
+              <section className="discovery-banner" aria-label="Spatial Discovery Challenge">
+                <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
+                  <div>
+                    <strong>Spatial Discovery Challenge:</strong> {state.scene.discoveryChallenge.prompt}
+                    {state.discoverySolved && ' (Solved)'}
+                  </div>
                   <button
                     type="button"
                     className="btn btn-primary"
-                    onClick={() => runCommand('confirm')}
+                    onClick={() => runCommand('check answer')}
                   >
-                    Confirm
+                    Check Answer
                   </button>
+                </div>
+              </section>
+            )}
+
+            <div className="workspace-layout">
+              <SpatialCanvas
+                scene={state.scene}
+                cursor={state.cursor}
+                selectedObjectId={state.selectedObjectId}
+                boundaryTrace={state.boundaryTrace}
+                eyesFreeMode={a11y.eyesFreeMode}
+                onExplorePoint={handleExplorePoint}
+                onMoveStep={(dir) => runCommand(`move ${dir}`)}
+                onSelectObject={(id) => {
+                  const obj = state.scene.objects.find((o) => o.id === id);
+                  if (obj) runCommand(`find ${obj.label}`);
+                }}
+              />
+
+              <section className="surface" aria-label="Voice and Exploration Controls">
+                <h2>Voice &amp; Sensory Feedback</h2>
+
+                <div className="row-wrap" style={{ marginBottom: '0.9rem' }}>
                   <button
                     type="button"
-                    className="btn"
-                    onClick={() => runCommand('cancel')}
+                    className={`btn btn-mic ${state.voiceState === 'Listening' ? 'btn-listening' : 'btn-primary'}`}
+                    onClick={() => void handleToggleMic()}
+                    aria-pressed={state.voiceState === 'Listening'}
                   >
-                    Cancel
+                    {state.voiceState === 'Listening' ? 'Listening… (Alt+M)' : 'Speak Command (Alt+M)'}
+                  </button>
+                  <button type="button" className="btn" onClick={() => runCommand('repeat')}>
+                    Repeat (Alt+R)
+                  </button>
+                  <button type="button" className="btn" onClick={() => runCommand('stop')}>
+                    Stop
                   </button>
                 </div>
-              </div>
-            )}
 
-            <div className="row-wrap" style={{ marginTop: '0.75rem' }}>
-              <button
-                type="button"
-                className={`btn ${runtime.voiceState === 'Listening' ? 'btn-active' : 'btn-primary'}`}
-                onClick={() => void handleToggleMic()}
-                aria-pressed={runtime.voiceState === 'Listening'}
-              >
-                {runtime.voiceState === 'Listening' ? 'Stop Listening (Alt+M)' : 'Speak Command (Alt+M)'}
-              </button>
-              <button type="button" className="btn" onClick={() => runCommand('repeat')}>
-                Repeat (Alt+R)
-              </button>
-              <button type="button" className="btn" onClick={() => runCommand('pause')}>
-                Pause Speech
-              </button>
-              <button type="button" className="btn" onClick={() => runCommand('next step')}>
-                Next Step (Alt+N)
-              </button>
-              <button type="button" className="btn" onClick={() => runCommand('undo')}>
-                Undo (Alt+Z)
-              </button>
-              <button type="button" className="btn" onClick={() => runCommand('redo')}>
-                Redo (Alt+Y)
-              </button>
-              <button type="button" className="btn" onClick={() => runCommand('restart')}>
-                Restart
-              </button>
-            </div>
+                <div className="transcript-box" role="status" aria-live="polite" aria-atomic="true">
+                  <p className="transcript-text">{state.spokenFeedback}</p>
+                  {state.lastCue && (
+                    <p className="meta-line">Sensory cue: {state.lastCue.description}</p>
+                  )}
+                  {micNotice && (
+                    <p className="meta-line" style={{ color: 'var(--warning)' }}>
+                      {micNotice}
+                    </p>
+                  )}
+                </div>
 
-            <form
-              className="command-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!commandInput.trim()) return;
-                runCommand(commandInput);
-                setCommandInput('');
-              }}
-            >
-              <label htmlFor="accessible-command-input" className="sr-only">
-                Accessible Command Input (Keyboard or Wispr Flow Dictation)
-              </label>
-              <input
-                ref={commandInputRef}
-                id="accessible-command-input"
-                type="text"
-                className="command-input"
-                value={commandInput}
-                onChange={(e) => setCommandInput(e.target.value)}
-                placeholder="Type or dictate via Wispr Flow (e.g., Search for forty, one step at a time)"
-              />
-              <button type="submit" className="btn btn-primary">
-                Run Command
-              </button>
-            </form>
-
-            <p className="disclosure-note">
-              {speechSupported
-                ? speechProvider.limitationsDisclosure
-                : 'Browser Web Speech API is not supported in this browser. Use the accessible command input above with your keyboard or Wispr Flow.'}
-            </p>
-          </section>
-
-          <AlgorithmVisualizer
-            activeLab={runtime.activeLab}
-            bstState={bstState}
-            sortingState={sortingState}
-            linkedListState={linkedListState}
-            eyesFreeMode={a11ySettings.eyesFreeMode}
-          />
-        </div>
-
-        <div className="stack">
-          <section className="panel" aria-label="Current Execution State">
-            <h2>Current Execution State</h2>
-            {runtime.activeLab === 'bst' && (
-              <div className="stack" style={{ gap: '0.4rem' }}>
-                <div>
-                  <strong>Root:</strong>{' '}
-                  {bstState.rootId ? bstState.nodes[bstState.rootId]?.value : 'Empty'}
-                </div>
-                <div>
-                  <strong>Current Node:</strong>{' '}
-                  {bstState.currentId ? bstState.nodes[bstState.currentId]?.value : 'None'}
-                </div>
-                <div>
-                  <strong>Total Nodes:</strong> {Object.keys(bstState.nodes).length}
-                </div>
-                {bstState.searchSession && (
-                  <div className="history-item">
-                    <div>
-                      <strong>Search Target:</strong> {bstState.searchSession.target} (
-                      {bstState.searchSession.status})
-                    </div>
-                    <div>
-                      <strong>Path:</strong> {bstState.searchSession.path.join(' → ')}
-                    </div>
-                    <div>
-                      <strong>Comparisons:</strong> {bstState.searchSession.comparisons}
-                    </div>
-                  </div>
-                )}
-                {bstState.traversalResult && (
-                  <div>
-                    <strong>{bstState.traversalResult.order} traversal:</strong>{' '}
-                    {bstState.traversalResult.values.join(', ')}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {runtime.activeLab === 'sorting' && (
-              <div className="stack" style={{ gap: '0.4rem' }}>
-                <div>
-                  <strong>Algorithm:</strong> {sortingState.algorithm} sort
-                </div>
-                <div>
-                  <strong>Array:</strong>{' '}
-                  {sortingState.array.length > 0 ? sortingState.array.join(', ') : 'Empty'}
-                </div>
-                <div>
-                  <strong>Phase:</strong> {sortingState.phase}
-                </div>
-                <div>
-                  <strong>Comparisons:</strong> {sortingState.comparisons} &middot;{' '}
-                  <strong>Swaps:</strong> {sortingState.swaps}
-                </div>
-              </div>
-            )}
-
-            {runtime.activeLab === 'linked-list' && (
-              <div className="stack" style={{ gap: '0.4rem' }}>
-                <div>
-                  <strong>Length:</strong> {linkedListState.length}
-                </div>
-                <div>
-                  <strong>Head:</strong>{' '}
-                  {linkedListState.headId ? linkedListState.nodes[linkedListState.headId]?.value : 'null'}
-                </div>
-                <div>
-                  <strong>Current Pointer:</strong>{' '}
-                  {linkedListState.currentId
-                    ? linkedListState.nodes[linkedListState.currentId]?.value
-                    : 'null'}
-                </div>
-                <div>
-                  <strong>Tail:</strong>{' '}
-                  {linkedListState.tailId ? linkedListState.nodes[linkedListState.tailId]?.value : 'null'}
-                </div>
-              </div>
-            )}
-          </section>
-
-          <section className="panel" aria-label="Audio and Accessibility Settings">
-            <h2>Audio &amp; Accessibility Settings</h2>
-            <div className="settings-grid">
-              <div className="field-group">
-                <label htmlFor="volume-range">
-                  Volume ({Math.round(audioSettings.volume * 100)}%)
-                </label>
-                <input
-                  id="volume-range"
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.05"
-                  value={audioSettings.volume}
-                  onChange={(e) =>
-                    setAudioSettings((p) => ({ ...p, volume: Number(e.target.value) }))
-                  }
-                />
-              </div>
-
-              <div className="field-group">
-                <label htmlFor="rate-range">
-                  Speech Rate ({audioSettings.speechRate.toFixed(1)}x)
-                </label>
-                <input
-                  id="rate-range"
-                  type="range"
-                  min="0.6"
-                  max="1.8"
-                  step="0.1"
-                  value={audioSettings.speechRate}
-                  onChange={(e) =>
-                    setAudioSettings((p) => ({ ...p, speechRate: Number(e.target.value) }))
-                  }
-                />
-              </div>
-
-              <div className="field-group">
-                <label htmlFor="cue-range">
-                  Audio Cue Intensity ({Math.round(audioSettings.cueIntensity * 100)}%)
-                </label>
-                <input
-                  id="cue-range"
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.05"
-                  value={audioSettings.cueIntensity}
-                  onChange={(e) =>
-                    setAudioSettings((p) => ({ ...p, cueIntensity: Number(e.target.value) }))
-                  }
-                />
-              </div>
-
-              <div className="field-group">
-                <label htmlFor="text-scale-select">Text Scale</label>
-                <select
-                  id="text-scale-select"
-                  className="select-control"
-                  value={a11ySettings.textScale}
-                  onChange={(e) =>
-                    setA11ySettings((p) => ({
-                      ...p,
-                      textScale: Number(e.target.value) as 100 | 125 | 150 | 175,
-                    }))
-                  }
+                <form
+                  className="command-form"
+                  style={{ marginTop: '0.9rem' }}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!commandInput.trim()) return;
+                    runCommand(commandInput);
+                    setCommandInput('');
+                  }}
                 >
-                  <option value={100}>100%</option>
-                  <option value={125}>125%</option>
-                  <option value={150}>150%</option>
-                  <option value={175}>175%</option>
-                </select>
-              </div>
+                  <label htmlFor="accessible-command-input" className="sr-only">
+                    Voice, Keyboard, or Wispr Flow Command Input
+                  </label>
+                  <input
+                    ref={commandInputRef}
+                    id="accessible-command-input"
+                    type="text"
+                    className="text-input"
+                    value={commandInput}
+                    onChange={(e) => setCommandInput(e.target.value)}
+                    placeholder='Try "What is in this scene?" or "Take me to the table"'
+                  />
+                  <button type="submit" className="btn btn-primary">
+                    Send
+                  </button>
+                </form>
+
+                <div className="row-wrap" style={{ marginTop: '0.9rem' }}>
+                  <button type="button" className="btn" onClick={() => runCommand('describe this scene')}>
+                    Describe Scene
+                  </button>
+                  <button type="button" className="btn" onClick={() => runCommand('explore the boundary')}>
+                    Explore Boundary
+                  </button>
+                  <button type="button" className="btn" onClick={() => runCommand('what is nearby')}>
+                    Nearby
+                  </button>
+                  <button type="button" className="btn" onClick={() => runCommand('compare')}>
+                    Compare
+                  </button>
+                  {state.mode === 'experience-shapes' && (
+                    <button type="button" className="btn" onClick={() => runCommand('rotate 45')}>
+                      Rotate 45°
+                    </button>
+                  )}
+                  <button type="button" className="btn" onClick={() => runCommand('go back')}>
+                    Go Back (Alt+Z)
+                  </button>
+                  <button type="button" className="btn" onClick={() => runCommand('return to the centre')}>
+                    Centre
+                  </button>
+                </div>
+
+                <div className="row-wrap" style={{ marginTop: '0.6rem' }} aria-label="Directional Movement">
+                  <button type="button" className="btn" onClick={() => runCommand('move left')}>
+                    Move Left
+                  </button>
+                  <button type="button" className="btn" onClick={() => runCommand('move right')}>
+                    Move Right
+                  </button>
+                  <button type="button" className="btn" onClick={() => runCommand('move up')}>
+                    Move Up
+                  </button>
+                  <button type="button" className="btn" onClick={() => runCommand('move down')}>
+                    Move Down
+                  </button>
+                </div>
+              </section>
             </div>
-
-            <div className="row-wrap" style={{ marginTop: '0.75rem' }}>
-              <label className="row-wrap">
-                <input
-                  type="checkbox"
-                  checked={audioSettings.monoMode}
-                  onChange={(e) =>
-                    setAudioSettings((p) => ({ ...p, monoMode: e.target.checked }))
-                  }
-                />
-                Mono Audio Mode
-              </label>
-
-              <label className="row-wrap">
-                <input
-                  type="checkbox"
-                  checked={audioSettings.screenReaderMode}
-                  onChange={(e) =>
-                    setAudioSettings((p) => ({ ...p, screenReaderMode: e.target.checked }))
-                  }
-                />
-                Screen Reader Mode (No Duplicate Speech)
-              </label>
-
-              <label className="row-wrap">
-                <input
-                  type="checkbox"
-                  checked={a11ySettings.highContrast}
-                  onChange={(e) =>
-                    setA11ySettings((p) => ({ ...p, highContrast: e.target.checked }))
-                  }
-                />
-                High Contrast
-              </label>
-
-              <label className="row-wrap">
-                <input
-                  type="checkbox"
-                  checked={a11ySettings.reducedMotion}
-                  onChange={(e) =>
-                    setA11ySettings((p) => ({ ...p, reducedMotion: e.target.checked }))
-                  }
-                />
-                Reduced Motion
-              </label>
-            </div>
-          </section>
-
-          <section className="panel" aria-label="Experiment History">
-            <h2>Experiment History ({events.length} steps)</h2>
-            {events.length === 0 ? (
-              <p>No execution steps recorded yet in this laboratory.</p>
-            ) : (
-              <ol className="history-list">
-                {events.map((ev) => (
-                  <li
-                    key={`${ev.stepNumber}-${ev.operationType}`}
-                    className={`history-item ${ev.stepNumber === cursor ? 'history-item-active' : ''}`}
-                  >
-                    <div>
-                      <strong>Step {ev.stepNumber}:</strong>{' '}
-                      <span className="badge">{ev.operationType}</span>
-                    </div>
-                    <p style={{ margin: '0.25rem 0 0' }}>{ev.spokenExplanation}</p>
-                    <p className="disclosure-note">Cue: {ev.audioCue.description}</p>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </section>
-        </div>
+          </div>
+        )}
       </main>
 
       <SensoryTutorialDialog
-        open={tutorialOpen}
-        onClose={() => setTutorialOpen(false)}
-        audioSettings={audioSettings}
-        language={language}
+        open={calibrationOpen}
+        onClose={() => setCalibrationOpen(false)}
+        settings={sensory}
       />
-      <HelpCommandsDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <SettingsDialog
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        sensory={sensory}
+        onChangeSensory={setSensory}
+        a11y={a11y}
+        onChangeA11y={setA11y}
+      />
     </div>
   );
 }

@@ -1,40 +1,29 @@
-# SPARSHA — Test & Verification Results
+# SPARSHA — Test & Verification Results (`feat/sensory-exploration`)
 
-**Verification Date**: 2026-11-28  
-**Environment**: Windows (`Node.js v24.18.0`, `npm 11.16.0`, Playwright Chromium `v1255`) + GitHub Actions `ubuntu-latest`
+**Verification Date**: 2026-11-29  
+**Branch**: `feat/sensory-exploration` (Backup of previous DSA version preserved at `backup/dsa-lab-v1` and tag `v1-dsa-lab`)
 
 ---
 
-## 1. Automated Verification Results (Local & Live Vercel Production)
+## 1. Automated Verification Results
 
-| Check | Command / Target | Outcome | Details |
+| Check | Command | Outcome | Details |
 | :--- | :--- | :--- | :--- |
-| TypeScript Check | `npm run typecheck` | **PASSED** | `tsc --noEmit` exited with code `0` (0 errors). |
-| Production Build | `npm run build` | **PASSED** | `tsc -b && vite build` exited with code `0` (`dist/index.html`, CSS `6.35 kB`, JS `304.16 kB`). |
-| Vitest Unit & Integration | `npm test` | **PASSED** | 4/4 test files, 14/14 tests passed (`engines.test.ts`: 4, `bst.test.ts`: 3, `compiler.test.ts`: 5, `ui.test.tsx`: 2). |
-| Playwright E2E + `axe-core` (Local) | `npx playwright test --reporter=list` | **PASSED** | 2/2 tests passed (`8.7s`) with `0` WCAG 2.2 AA `axe-core` violations. |
-| Playwright E2E + `axe-core` (Vercel HTTPS) | `PLAYWRIGHT_BASE_URL=https://sparsha-computational-lab.vercel.app npx playwright test` | **PASSED** | 2/2 tests passed (`11.7s`) against live production HTTPS without login or API keys. |
+| TypeScript Check | `npm run typecheck` | **PASSED** | `tsc --noEmit` exited with code `0`. |
+| Production Build | `npm run build` | **PASSED** | `tsc -b && vite build` exited with code `0` (`dist/index.html` `0.61 kB`, CSS `5.62 kB`, JS `284.35 kB`). |
+| Vitest Unit & Spatial Suite | `npm test` | **PASSED** | 2/2 test files, 8/8 tests passed (`geometry.test.ts`: 5, `exploration.test.ts`: 3). |
+| Playwright E2E + `axe-core` | `npx playwright test --reporter=list` | **PASSED** | 2/2 tests passed (`12.6s`): full Explore Scene + Experience Shapes + Spatial Discovery workflows + `axe-core` WCAG 2.2 AA scan (`0` violations across landing, workspace, Eyes-Free Mode, High Contrast, mobile `390x844`, Calibration dialog, and Settings dialog). |
 
 ---
 
-## 2. Docker Compose & CI Verification (Ubuntu Runner)
+## 2. Docker & Production Deployment Status
 
-- **Status**: **PASSED** on clean `ubuntu-latest` GitHub Actions runner (no `.env`, no API keys, no secrets).
-- **Workflow Run**: [46127119589](https://github.com/KartheekAlapati/sparsha-computational-lab/actions/runs/46127119589) (Job `140924071908`, duration `54s`).
-- **Verified Steps**:
-  1. `npm ci`, `npm run typecheck`, `npm test`, `npm run build`.
-  2. `docker compose config` validation.
-  3. `docker compose up -d --build` (without `.env` or secrets).
-  4. Container `healthy` status via Docker `HEALTHCHECK`.
-  5. HTTP verification of `http://127.0.0.1:8080/health` (`OK`) and `http://127.0.0.1:8080/` (`SPARSHA`).
-  6. Playwright E2E and `axe-core` WCAG 2.2 AA tests executed against `http://127.0.0.1:8080`.
-  7. Clean `docker compose down -v`.
-- **Local Windows Host Note**: `docker` CLI is not installed on the local Windows machine; Docker verification is evidenced via the clean `ubuntu-latest` CI runner above.
+- **Docker Compose**: Configured in `Dockerfile`, `compose.yaml`, `nginx.conf`, and `.github/workflows/ci.yml` (verified earlier on `ubuntu-latest`; local Windows host lacks `docker` CLI; CI will re-run automatically when `feat/sensory-exploration` is pushed/merged).
+- **Previous Production Rollback Preserved**: `https://sparsha-computational-lab.vercel.app` remains untouched as the rollback deployment until `feat/sensory-exploration` is approved for production release.
 
 ---
 
-## 3. Genuine Microphone & Human Usability Testing
+## 3. Pending Human Validation
 
-- **Genuine Microphone Recognition**: **PENDING** (automated Vitest and Playwright tests use typed/dispatched inputs and do not prove real physical microphone recognition).
-- **NVDA / Screen-Reader Usability**: **PENDING** (automated `axe-core` scans do not prove full WCAG 2.2 AA compliance without NVDA/JAWS/VoiceOver and human testing).
-- See [docs/USER-TESTING.md](USER-TESTING.md) for the exact step-by-step manual testing checklist.
+- **Genuine Microphone Recognition**: **PENDING** (requires human speaker in Chrome/Edge).
+- **NVDA Screen-Reader & Blind/Low-Vision Usability**: **PENDING** (requires human evaluation).

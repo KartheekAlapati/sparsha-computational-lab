@@ -1,24 +1,24 @@
-# SPARSHA — 3-Minute Demo Script
+# SPARSHA — 3-Minute YouTube Demonstration Script
 
-**Target Duration**: 2 minutes 45 seconds
+**Target Duration**: ~2 minutes 45 seconds
 
-## 0:00 – 0:30 | Problem & Core Principle
-- "In India, hundreds of thousands of blind and low-vision students study computer science, yet data structures and algorithms are taught almost exclusively through silent visual diagrams."
-- "SPARSHA is an eyes-free computational laboratory. Every algorithm runs on a deterministic TypeScript engine—no AI guesses the answer—while voice, stereo audio cues, and screen-reader-safe feedback let students build, predict, and debug algorithms independently."
+## 0:00 – 0:30 | Vision & Core Problem
+- "Conventional image descriptions give blind and low-vision users a flat list of words—'table, chair, window'—without letting them independently explore where objects sit, how they relate, or what their boundaries feel like."
+- "SPARSHA—Experience beyond sight—is an interactive nonvisual spatial exploration environment built for India using voice, directional Web Audio, and accessible keyboard or touch exploration."
 
-## 0:30 – 1:15 | Live BST Creation & Eyes-Free Mode
-- Activate **Eyes-Free Mode (`Alt+E`)** so visual diagrams are hidden.
-- Speak (or dictate via Wispr Flow): `"Open tree laboratory."` → App responds: *"Binary search tree laboratory opened. Tell me the values."*
-- Speak: `"Create a tree with fifty, thirty, seventy, twenty, forty, sixty and eighty."` → App asks: *"I heard 7 values: 50, 30, 70, 20, 40, 60, and 80. Confirm?"*
-- Say: `"Confirm."` → Tree is constructed deterministically.
+## 0:30 – 1:20 | Explore a Scene (Voice + Directional Sound)
+- On the landing page (*Experience beyond sight*), click **Start exploring** (or say `"Start exploring"`).
+- Enable **Eyes-Free Mode (`Alt+E`)** so the visual canvas is replaced by the nonvisual explorer running on the exact same scene model.
+- Say: `"What is in this scene?"` → SPARSHA lists the table, chair, window, floor lamp, and rug.
+- Say: `"Take me to the table."` → *"Table selected. It is near the centre of the scene."*
+- Say: `"What is to its left?"` → Plays a left-panned sound cue and announces: *"A chair is located to the left of the table."*
+- Say: `"Explore the boundary."` → Traces the rectangular outline with corner detection pulses.
+- Say: `"What is above it?"` → *"A window is located above the table."*
 
-## 1:15 – 2:10 | Step-by-Step Search, Prediction & Audio Cues
-- Speak: `"Search for forty, one step at a time."` → *"Currently at 50. Is 40 smaller or greater?"*
-- Intentionally predict wrong: `"Greater."` → App plays a gentle warning tone and explains why 40 is smaller than 50 without corrupting the tree.
-- Predict `"Smaller."` → Left-channel audio cue plays; moves to 30.
-- Predict `"Greater."` → Found chime plays; announces *"Found 40! Search path: 50, 30, 40. Total comparisons: 3."*
+## 1:20 – 2:10 | Experience Shapes & Spatial Discovery
+- Switch to **Experience Shapes**: select the Triangle, trace corners, and say `"Rotate 45"` to hear real geometric recalculation.
+- Switch to **Spatial Discovery**: *"Find the object located above the circle and to the right of the rectangle."* Navigate to Triangle and say `"Check answer"` → celebratory chime confirms success.
 
-## 2:10 – 2:45 | Indian-Language Mixed Speech, Undo & Architecture
-- Speak mixed Telugu-English: `"Oka step venakki vellu."` → Reverses the step deterministically.
-- Briefly show **Sorting Lab** (`"Array lo five, two, four, one pettu"`), **Guided Sensory Tutorial**, and **Mono / Screen Reader Mode**.
-- "Zero API keys, runs locally via `docker compose up`, and works with both browser speech and Wispr Flow."
+## 2:10 – 2:45 | Error Recovery, Accessibility & Architecture
+- Intentionally say an incomplete command like `"Find"` → SPARSHA preserves state and asks which object you want, with keyboard and **Wispr Flow** fallback.
+- Highlight Mono Audio Mode, Screen Reader Mode (no duplicate speech), and zero API keys required.

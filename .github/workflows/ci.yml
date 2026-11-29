@@ -2,7 +2,7 @@ name: SPARSHA CI & Docker Verification
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/sensory-exploration]
   pull_request:
     branches: [main]
 
