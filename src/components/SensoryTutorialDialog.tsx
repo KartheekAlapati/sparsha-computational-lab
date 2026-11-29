@@ -1,86 +1,66 @@
 import { useEffect, useRef } from 'react';
 import { sensoryEngine } from '../audio/sensoryEngine';
-import type { AudioCueDescriptor, AudioSettings, LanguageMode } from '../types/runtime';
+import type { SensoryCue, SensorySettings } from '../types/spatial';
 
 interface SensoryTutorialDialogProps {
   open: boolean;
   onClose: () => void;
-  audioSettings: AudioSettings;
-  language: LanguageMode;
+  settings: SensorySettings;
 }
 
-const TUTORIAL_CUES: { label: string; cue: AudioCueDescriptor }[] = [
+const CALIBRATION_CUES: { title: string; cue: SensoryCue }[] = [
   {
-    label: '1. Left Movement (Left-Channel Cue)',
+    title: '1. Left-Side Position (Stereo Left Pan)',
     cue: {
-      type: 'left',
-      value: 30,
-      minValue: 10,
-      maxValue: 90,
-      description: 'Left movement: panned to the left channel (or centered in mono mode) with a descending tone.',
+      kind: 'direction',
+      point: { x: 0.12, y: 0.5 },
+      description: 'Left position: panned to the left ear (or centered in mono mode) at middle pitch.',
+      vibrateMs: [20],
     },
   },
   {
-    label: '2. Right Movement (Right-Channel Cue)',
+    title: '2. Right-Side Position (Stereo Right Pan)',
     cue: {
-      type: 'right',
-      value: 70,
-      minValue: 10,
-      maxValue: 90,
-      description: 'Right movement: panned to the right channel (or centered in mono mode) with an ascending tone.',
+      kind: 'direction',
+      point: { x: 0.88, y: 0.5 },
+      description: 'Right position: panned to the right ear (or centered in mono mode) at middle pitch.',
+      vibrateMs: [20],
     },
   },
   {
-    label: '3. Comparison (Two Short Tones)',
+    title: '3. Upper vs. Lower Pitch (Vertical Position)',
     cue: {
-      type: 'compare',
-      description: 'Comparison: two short neutral tones indicating two values are being compared.',
+      kind: 'position',
+      point: { x: 0.5, y: 0.12 },
+      description: 'Upper region: higher objects map to higher pitch (up to 620 Hz); lower objects map down to 220 Hz.',
     },
   },
   {
-    label: '4. Swap Transition',
+    title: '4. Object Entry & Exit',
     cue: {
-      type: 'swap',
-      description: 'Swap: a three-note transition indicating two elements exchanged positions.',
+      kind: 'enter-object',
+      point: { x: 0.5, y: 0.5 },
+      description: 'Object entry: rising two-note chime when your cursor enters an object boundary.',
+      vibrateMs: [25, 20, 25],
     },
   },
   {
-    label: '5. Found Target / Success',
+    title: '5. Corner Detection',
     cue: {
-      type: 'found',
-      description: 'Found target: a rising three-note confirmation chime.',
-    },
-  },
-  {
-    label: '6. Invalid Operation / Incorrect Prediction',
-    cue: {
-      type: 'invalid',
-      description: 'Invalid operation: a gentle low double warning tone.',
-    },
-  },
-  {
-    label: '7. Numerical Magnitude (Bounded Pitch: Low vs High)',
-    cue: {
-      type: 'value',
-      value: 80,
-      minValue: 10,
-      maxValue: 90,
-      description: 'Numerical magnitude: higher numbers map to higher pitches within a safe 220 Hz to 660 Hz range.',
+      kind: 'corner',
+      point: { x: 0.65, y: 0.35 },
+      description: 'Corner cue: crisp double pulse indicating a geometric vertex or corner while tracing an outline.',
+      vibrateMs: [40, 20, 40],
     },
   },
 ];
 
-export function SensoryTutorialDialog({
-  open,
-  onClose,
-  audioSettings,
-  language,
-}: SensoryTutorialDialogProps) {
-  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+export function SensoryTutorialDialog({ open, onClose, settings }: SensoryTutorialDialogProps) {
+  const closeRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    closeBtnRef.current?.focus();
+    closeRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -96,38 +76,38 @@ export function SensoryTutorialDialog({
         className="dialog-box"
         role="dialog"
         aria-modal="true"
-        aria-labelledby="tutorial-dialog-title"
+        aria-labelledby="calibration-title"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-          <h2 id="tutorial-dialog-title" style={{ margin: 0 }}>
-            Guided Sensory Audio Tutorial
+        <div className="row-wrap" style={{ justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+          <h2 id="calibration-title" style={{ margin: 0 }}>
+            Guided Sensory Calibration
           </h2>
-          <button ref={closeBtnRef} type="button" className="btn" onClick={onClose}>
-            Close Tutorial
+          <button ref={closeRef} type="button" className="btn" onClick={onClose}>
+            Close
           </button>
         </div>
-        <p>
-          Activate any button below to hear the Web Audio cue along with its spoken description.
-          Every cue always has a text and spoken equivalent.
+        <p className="meta-line" style={{ marginBottom: '1rem' }}>
+          Every meaningful sound has a spoken and text equivalent. Play each cue below to calibrate
+          horizontal panning and vertical pitch before exploring.
         </p>
-        <div className="stack">
-          {TUTORIAL_CUES.map((item) => (
-            <div key={item.label} className="history-item">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          {CALIBRATION_CUES.map((item) => (
+            <div key={item.title} className="transcript-box">
               <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-                <strong>{item.label}</strong>
+                <strong>{item.title}</strong>
                 <button
                   type="button"
                   className="btn btn-primary"
                   onClick={() => {
-                    sensoryEngine.playCue(item.cue, audioSettings);
-                    sensoryEngine.speak(item.cue.description, audioSettings, language);
+                    sensoryEngine.playCue(item.cue, settings);
+                    sensoryEngine.speak(item.cue.description, settings);
                   }}
                 >
                   Play Cue
                 </button>
               </div>
-              <p style={{ margin: '0.35rem 0 0' }}>{item.cue.description}</p>
+              <p className="meta-line">{item.cue.description}</p>
             </div>
           ))}
         </div>

@@ -1,22 +1,18 @@
-import type { AudioCueDescriptor, AudioSettings, LanguageMode } from '../types/runtime';
+import type { NormalizedPoint, SensoryCue, SensorySettings } from '../types/spatial';
 
-export function mapValueToFrequency(
-  value?: number,
-  minValue = 0,
-  maxValue = 100
-): number {
-  if (value === undefined || Number.isNaN(value)) {
-    return 440;
-  }
-  const span = maxValue - minValue;
-  if (span <= 0) {
-    return 440;
-  }
-  const ratio = Math.max(0, Math.min(1, (value - minValue) / span));
-  return Math.round(220 + ratio * 440); // Bounded 220 Hz to 660 Hz
+export function mapHorizontalToPan(x: number, monoMode: boolean): number {
+  if (monoMode) return 0;
+  const clamped = Math.max(0, Math.min(1, x));
+  return Number(((clamped * 2 - 1) * 0.85).toFixed(3));
 }
 
-class SensoryEngine {
+export function mapVerticalToPitch(y: number): number {
+  const clamped = Math.max(0, Math.min(1, y));
+  // Top (y=0) -> 620 Hz; Bottom (y=1) -> 220 Hz
+  return Math.round(620 - clamped * 400);
+}
+
+class SpatialSensoryEngine {
   private ctx: AudioContext | null = null;
 
   private getAudioContext(): AudioContext | null {
@@ -70,50 +66,52 @@ class SensoryEngine {
     osc.stop(now + durationSec + 0.02);
   }
 
-  public playCue(cue: AudioCueDescriptor, settings: AudioSettings): void {
-    const level = Math.max(0, Math.min(1, settings.volume * settings.cueIntensity * 0.25));
+  public playCue(cue: SensoryCue, settings: SensorySettings): void {
+    const level = Math.max(0, Math.min(1, settings.volume * settings.audioIntensity * 0.25));
+    const pan = mapHorizontalToPitchAndPan(cue.point, settings.monoMode).pan;
+    const pitch = mapVerticalToPitch(cue.point.y);
+    const speedFactor = 1 / Math.max(0.5, Math.min(2.0, settings.explorationSpeed));
+
+    if (settings.vibrationEnabled && cue.vibrateMs && typeof navigator !== 'undefined' && navigator.vibrate) {
+      try {
+        navigator.vibrate(cue.vibrateMs);
+      } catch {
+        // Ignore on unsupported devices
+      }
+    }
+
     if (level <= 0) return;
 
-    const panLeft = settings.monoMode ? 0 : -0.85;
-    const panRight = settings.monoMode ? 0 : 0.85;
-    const baseFreq = mapValueToFrequency(cue.value, cue.minValue, cue.maxValue);
-
-    switch (cue.type) {
-      case 'left':
-        this.playTone(baseFreq, 0.12, 0, panLeft, level, 'sine');
-        this.playTone(Math.max(180, baseFreq * 0.82), 0.14, 0.11, panLeft, level, 'sine');
+    switch (cue.kind) {
+      case 'enter-object':
+        this.playTone(pitch, 0.1 * speedFactor, 0, pan, level, 'sine');
+        this.playTone(Math.min(760, pitch * 1.25), 0.14 * speedFactor, 0.09 * speedFactor, pan, level, 'sine');
         break;
-      case 'right':
-        this.playTone(baseFreq, 0.12, 0, panRight, level, 'sine');
-        this.playTone(Math.min(880, baseFreq * 1.22), 0.14, 0.11, panRight, level, 'sine');
+      case 'exit-object':
+        this.playTone(pitch, 0.08 * speedFactor, 0, pan, level * 0.75, 'sine');
+        this.playTone(Math.max(180, pitch * 0.78), 0.11 * speedFactor, 0.08 * speedFactor, pan, level * 0.75, 'sine');
         break;
-      case 'compare':
-        this.playTone(392, 0.08, 0, 0, level * 0.9, 'triangle');
-        this.playTone(440, 0.08, 0.1, 0, level * 0.9, 'triangle');
+      case 'boundary-step':
+        this.playTone(pitch, 0.07 * speedFactor, 0, pan, level * 0.85, 'triangle');
         break;
-      case 'swap':
-        this.playTone(330, 0.1, 0, panLeft, level, 'triangle');
-        this.playTone(494, 0.12, 0.09, panRight, level, 'triangle');
-        this.playTone(392, 0.1, 0.2, 0, level * 0.8, 'sine');
+      case 'corner':
+        this.playTone(Math.min(820, pitch * 1.35), 0.05 * speedFactor, 0, pan, level, 'square');
+        this.playTone(Math.min(820, pitch * 1.35), 0.06 * speedFactor, 0.07 * speedFactor, pan, level, 'triangle');
         break;
-      case 'found':
-        this.playTone(523.25, 0.11, 0, 0, level, 'sine');
-        this.playTone(659.25, 0.11, 0.1, 0, level, 'sine');
-        this.playTone(783.99, 0.2, 0.2, 0, level, 'sine');
+      case 'direction':
+        this.playTone(pitch, 0.11 * speedFactor, 0, pan, level * 0.9, 'sine');
         break;
-      case 'invalid':
-        this.playTone(220, 0.12, 0, 0, level * 0.85, 'sine');
-        this.playTone(185, 0.16, 0.14, 0, level * 0.85, 'sine');
+      case 'discovery-success':
+        this.playTone(523.25, 0.11, 0, pan, level, 'sine');
+        this.playTone(659.25, 0.11, 0.1, pan, level, 'sine');
+        this.playTone(783.99, 0.22, 0.2, pan, level, 'sine');
         break;
-      case 'confirm':
-        this.playTone(440, 0.09, 0, 0, level * 0.85, 'sine');
-        this.playTone(554.37, 0.13, 0.09, 0, level * 0.85, 'sine');
+      case 'clarification':
+        this.playTone(230, 0.12, 0, 0, level * 0.8, 'sine');
+        this.playTone(195, 0.15, 0.13, 0, level * 0.8, 'sine');
         break;
-      case 'step':
-        this.playTone(440, 0.09, 0, 0, level * 0.75, 'sine');
-        break;
-      case 'value':
-        this.playTone(baseFreq, 0.18, 0, 0, level * 0.9, 'sine');
+      case 'position':
+        this.playTone(pitch, 0.09 * speedFactor, 0, pan, level * 0.75, 'sine');
         break;
     }
   }
@@ -124,9 +122,8 @@ class SensoryEngine {
     }
   }
 
-  public speak(text: string, settings: AudioSettings, language: LanguageMode): void {
+  public speak(text: string, settings: SensorySettings): void {
     if (settings.screenReaderMode) {
-      // Screen-reader mode relies on ARIA live regions to prevent duplicate speech.
       return;
     }
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
@@ -137,12 +134,19 @@ class SensoryEngine {
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.volume = Math.max(0, Math.min(1, settings.volume));
       utterance.rate = Math.max(0.6, Math.min(1.8, settings.speechRate));
-      utterance.lang = language === 'te-IN' ? 'te-IN' : 'en-IN';
+      utterance.lang = 'en-IN';
       window.speechSynthesis.speak(utterance);
     } catch {
-      // Ignore synthesis errors in headless/restricted environments
+      // Ignore synthesis errors in headless environments
     }
   }
 }
 
-export const sensoryEngine = new SensoryEngine();
+function mapHorizontalToPitchAndPan(point: NormalizedPoint, monoMode: boolean) {
+  return {
+    pan: mapHorizontalToPan(point.x, monoMode),
+    pitch: mapVerticalToPitch(point.y),
+  };
+}
+
+export const sensoryEngine = new SpatialSensoryEngine();
