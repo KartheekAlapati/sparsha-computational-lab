@@ -155,7 +155,7 @@ export class BrowserSpeechRecognitionProvider implements SpeechRecognitionProvid
       if (!current() || finished || delivered) return;
       const first = event.results?.[0];
       const alt = first?.[0];
-      if (!first?.isFinal) return;
+      if (!first?.isFinal || !alt) return;
       const transcript = alt?.transcript?.trim() ?? '';
       if (!transcript) {
         finish({ code: 'no-speech', message: 'I did not hear a command. Please repeat.' });
