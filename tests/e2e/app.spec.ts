@@ -94,3 +94,56 @@ test.describe('SPARSHA Sensory Exploration E2E & WCAG 2.2 AA Audit', () => {
     await expect(status).toContainText(/Spatial discovery challenge complete/i);
   });
 });
+
+test('voice session accepts consecutive mocked recognition turns and stops without reopening microphone', async ({ page }) => {
+  // This verifies the session lifecycle, not physical microphone accuracy.
+  await page.addInitScript(() => {
+    const w = window as any;
+    let starts = 0;
+    let active: any = null;
+    const synth = { speaking: false, pending: false, cancel() { this.speaking = false; }, speak() {} };
+    Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: synth });
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
+      getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }),
+    }});
+    class Recognition {
+      onstart: (() => void) | null = null;
+      onresult: ((event: any) => void) | null = null;
+      onerror: ((event: any) => void) | null = null;
+      onend: (() => void) | null = null;
+      start() { starts++; active = this; this.onstart?.(); }
+      stop() { active = null; this.onend?.(); }
+      abort() { active = null; this.onend?.(); }
+    }
+    w.SpeechRecognition = Recognition;
+    w.voiceTest = {
+      starts: () => starts,
+      send: (transcript: string) => {
+        const turn = active;
+        if (!turn) throw new Error('No active recognition turn');
+        active = null;
+        turn.onresult?.({ results: [{ isFinal: true, 0: { transcript, confidence: 0.95 } }] });
+        turn.onend?.();
+      },
+    };
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Start with voice', exact: true }).click();
+  const count = () => page.evaluate(() => (window as any).voiceTest.starts());
+  const say = (command: string) => page.evaluate(c => (window as any).voiceTest.send(c), command);
+  await expect.poll(count).toBe(1);
+  await say('Explore');
+  await expect(page.getByRole('status')).toContainText(/Which scene/i);
+  await expect.poll(count).toBe(2);
+  await say('Living room');
+  await expect(page.getByRole('status')).toContainText(/Living Room opened/i);
+  await expect.poll(count).toBe(3);
+  await say('Find the chair');
+  await expect(page.getByRole('status')).toContainText(/Chair selected/i);
+  await expect.poll(count).toBe(4);
+  await say('Stop listening');
+  await expect(page.getByRole('button', { name: 'Start voice (Alt+M)', exact: true })).toBeVisible();
+  await expect(page.getByRole('status')).toContainText(/Voice session ended/i);
+  await page.waitForTimeout(1100);
+  expect(await count()).toBe(4);
+});

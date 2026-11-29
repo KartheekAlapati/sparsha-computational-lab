@@ -89,6 +89,7 @@ export class BrowserSpeechRecognitionProvider implements SpeechRecognitionProvid
 
   private recognition: BrowserSpeechRecognition | null = null;
   private timeoutId: number | null = null;
+  private generation = 0;
 
   public isSupported(): boolean {
     return getBrowserSpeechRecognitionCtor() !== null;
@@ -101,53 +102,47 @@ export class BrowserSpeechRecognitionProvider implements SpeechRecognitionProvid
     }
   }
 
-  public async start(
-    language: LanguageMode,
-    callbacks: SpeechProviderCallbacks
-  ): Promise<void> {
+  public async start(language: LanguageMode, callbacks: SpeechProviderCallbacks): Promise<void> {
+    this.stop();
+    const generation = this.generation;
+    const current = () => generation === this.generation;
+    let finished = false;
+    let delivered = false;
+    const finish = (error?: SpeechRecognitionErrorPayload) => {
+      if (!current() || finished) return;
+      finished = true;
+      this.clearTimer();
+      this.recognition = null;
+      if (error) callbacks.onError(error);
+      callbacks.onEnd();
+    };
+
     const Ctor = getBrowserSpeechRecognitionCtor();
     if (!Ctor) {
-      callbacks.onError({
-        code: 'unsupported',
-        message:
-          'Browser speech recognition is unavailable in this browser. Use the accessible command input with your keyboard or Wispr Flow.',
-      });
+      finish({ code: 'unsupported', message: 'Voice recognition is unavailable in this browser. Use the keyboard or Wispr Flow command input.' });
       return;
     }
 
-    // Preflight microphone permission & device check, then release immediately
-    // so SpeechRecognition can open its own capture stream without driver contention.
+    // Check the device once per turn, but never hold a competing stream.
     if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
       try {
-        const preflightStream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-        });
-        preflightStream.getTracks().forEach((t) => t.stop());
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream.getTracks().forEach((track) => track.stop());
       } catch (err) {
+        if (!current()) return;
         const name = err instanceof DOMException ? err.name : '';
         if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-          callbacks.onError({
-            code: 'permission-denied',
-            message:
-              'Microphone permission was denied. Please allow microphone access or use the accessible keyboard command input.',
-          });
+          finish({ code: 'permission-denied', message: 'Microphone permission was denied. Allow access or use the command input.' });
           return;
         }
-        if (name === 'NotFoundError') {
-          callbacks.onError({
-            code: 'audio-capture',
-            message:
-              'No microphone device was found. Please connect a microphone or use the accessible keyboard command input.',
-          });
+        if (name === 'NotFoundError' || name === 'NotReadableError') {
+          finish({ code: 'audio-capture', message: 'The microphone is unavailable. Connect a microphone or use the command input.' });
           return;
         }
       }
     }
-
+    // Stop may have been requested while the permission prompt was open.
+    if (!current()) return;
     const recognition = new Ctor();
     this.recognition = recognition;
     recognition.lang = language === 'te-IN' ? 'te-IN' : 'en-IN';
@@ -155,106 +150,73 @@ export class BrowserSpeechRecognitionProvider implements SpeechRecognitionProvid
     recognition.continuous = false;
     recognition.maxAlternatives = 1;
 
-    let receivedResult = false;
-
-    this.clearTimer();
-    this.timeoutId = window.setTimeout(() => {
-      if (!receivedResult && this.recognition) {
-        try {
-          this.recognition.abort();
-        } catch {
-          // ignore
-        }
-        callbacks.onError({
-          code: 'timeout',
-          message: 'Listening timed out with no speech detected. Please try again.',
-        });
-      }
-    }, 10000);
-
-    recognition.onstart = () => {
-      callbacks.onStart();
-    };
-
-    recognition.onresult = (event: BrowserSpeechRecognitionEvent) => {
-      receivedResult = true;
-      this.clearTimer();
+    recognition.onstart = () => { if (current() && !finished) callbacks.onStart(); };
+    recognition.onresult = (event) => {
+      if (!current() || finished || delivered) return;
       const first = event.results?.[0];
       const alt = first?.[0];
+      if (!first?.isFinal || !alt) return;
       const transcript = alt?.transcript?.trim() ?? '';
-      // Never invent confidence if the browser does not expose a finite number
-      const rawConfidence =
-        typeof alt?.confidence === 'number' && Number.isFinite(alt.confidence) && alt.confidence > 0
-          ? alt.confidence
-          : null;
-
       if (!transcript) {
-        callbacks.onError({
-          code: 'no-speech',
-          message: 'No speech was recognized. Please repeat your command.',
-        });
+        finish({ code: 'no-speech', message: 'I did not hear a command. Please repeat.' });
+        try { recognition.abort(); } catch { /* browser already ended */ }
         return;
       }
-
-      callbacks.onResult({
-        transcript,
-        confidence: rawConfidence,
-        isFinal: Boolean(first?.isFinal),
-      });
+      delivered = true;
+      const confidence = typeof alt.confidence === 'number' && Number.isFinite(alt.confidence) && alt.confidence > 0
+        ? alt.confidence : null;
+      callbacks.onResult({ transcript, confidence, isFinal: true });
+      // Wait for the actual end event before starting another turn.
+      // The timeout also covers browsers which fail to dispatch onend.
     };
 
-    recognition.onerror = (event: BrowserSpeechRecognitionErrorEvent) => {
-      this.clearTimer();
+    recognition.onerror = (event) => {
+      if (!current() || finished) return;
       const map: Record<string, SpeechErrorCode> = {
-        'not-allowed': 'permission-denied',
-        'service-not-allowed': 'permission-denied',
-        'no-speech': 'no-speech',
-        'audio-capture': 'audio-capture',
-        network: 'network',
-        aborted: 'aborted',
+        'not-allowed': 'permission-denied', 'service-not-allowed': 'permission-denied',
+        'no-speech': 'no-speech', 'audio-capture': 'audio-capture',
+        network: 'network', aborted: 'aborted',
       };
       const code = map[event.error] ?? 'unknown';
       const messages: Record<SpeechErrorCode, string> = {
-        'permission-denied':
-          'Microphone permission denied. Allow microphone access or type/dictate in the command input.',
+        'permission-denied': 'Microphone access is denied. Allow access or use the command input.',
         'no-speech': 'I did not hear anything. Please repeat your command.',
-        'audio-capture': 'Could not capture audio from your microphone.',
-        network:
-          'Speech recognition network error. Check connectivity or use the keyboard/Wispr Flow command input.',
+        'audio-capture': 'Could not capture microphone audio.',
+        network: 'Voice recognition network error. Check connectivity or use the command input.',
         timeout: 'Listening timed out.',
         aborted: 'Listening was stopped.',
-        unsupported: 'Speech recognition is not supported in this browser.',
-        unknown: `Speech recognition error (${event.error}). Please try again.`,
+        unsupported: 'Voice recognition is unavailable.',
+        unknown: 'Voice recognition encountered an error. Please try again.',
       };
-      callbacks.onError({ code, message: messages[code] });
+      // Do not report a second error after a final result has been delivered.
+      finish(delivered ? undefined : { code, message: messages[code] });
     };
-
-    recognition.onend = () => {
-      this.clearTimer();
-      this.recognition = null;
-      callbacks.onEnd();
-    };
-
+    recognition.onend = () => finish(delivered ? undefined : {
+      code: 'no-speech', message: 'No command was recognized. Please repeat.',
+    });
+    this.timeoutId = window.setTimeout(() => {
+      if (!current() || finished) return;
+      finish(delivered ? undefined : { code: 'timeout', message: 'Listening timed out. Please repeat.' });
+      try { recognition.abort(); } catch { /* browser already ended */ }
+    }, 10000);
     try {
       recognition.start();
     } catch {
-      this.clearTimer();
-      callbacks.onError({
-        code: 'unknown',
-        message: 'Unable to start speech recognition. Please try again.',
-      });
+      finish({ code: 'unknown', message: 'Unable to start voice recognition. Please try again.' });
     }
   }
 
   public stop(): void {
+    this.generation += 1;
     this.clearTimer();
-    if (this.recognition) {
-      try {
-        this.recognition.stop();
-      } catch {
-        // ignore
-      }
-      this.recognition = null;
+    const recognition = this.recognition;
+    this.recognition = null;
+    if (recognition) {
+      recognition.onstart = null;
+      recognition.onresult = null;
+      recognition.onerror = null;
+      recognition.onend = null;
+      try { recognition.abort(); } catch { /* browser already ended */ }
     }
   }
 }
