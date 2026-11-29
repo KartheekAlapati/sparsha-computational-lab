@@ -85,53 +85,143 @@ export function App() {
     [applyOutcome]
   );
 
-  const handleToggleMic = useCallback(async () => {
-    if (state.voiceState === 'Listening') {
-      speechProvider.stop();
-      setState((prev) => ({ ...prev, voiceState: 'Idle' }));
-      return;
-    }
-
+  // One opt-in session, alternating recognition and feedback. No hot microphone
+  // while the app is speaking. A generation token invalidates cancelled turns.
+  const sessionRef = useRef(0);
+  const activeRef = useRef(false);
+  const retryRef = useRef<number | null>(null);
+  const [sessionActive, setSessionActive] = useState(false);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const sensoryRef = useRef(sensory);
+  sensoryRef.current = sensory;
+  const stopSession = useCallback(() => {
+    activeRef.current = false;
+    sessionRef.current += 1;
+    if (retryRef.current !== null) window.clearTimeout(retryRef.current);
+    retryRef.current = null;
+    speechProvider.stop();
     sensoryEngine.pauseSpeech();
-    setMicNotice(null);
+    setSessionActive(false);
+    setState(prev => ({ ...prev, voiceState: 'Idle' }));
+  }, [speechProvider]);
 
-    await speechProvider.start('en-IN', {
-      onStart: () => setState((prev) => ({ ...prev, voiceState: 'Listening' })),
-      onResult: (payload) => {
-        setState((prev) => ({ ...prev, voiceState: 'Processing' }));
-        runCommand(payload.transcript);
-      },
-      onError: (err: SpeechRecognitionErrorPayload) => {
-        setMicNotice(err.message);
-        setState((prev) => {
-          const failures = prev.consecutiveFailures + 1;
-          const msg =
-            failures >= 2
-              ? `${err.message} Focusing the command input for keyboard or Wispr Flow dictation.`
-              : err.message;
-          sensoryEngine.playCue(
-            { kind: 'clarification', point: prev.cursor, description: 'Speech recognition notice.' },
-            sensory
-          );
-          sensoryEngine.speak(msg, sensory);
-          if (failures >= 2) {
-            window.setTimeout(() => commandInputRef.current?.focus(), 50);
+  const handleToggleMic = useCallback(() => {
+    if (activeRef.current) { stopSession(); return; }
+    const generation = ++sessionRef.current;
+    activeRef.current = true;
+    setSessionActive(true);
+    setMicNotice(null);
+    let failures = 0;
+    const valid = () => activeRef.current && sessionRef.current === generation;
+    // Await feedback and a short quiet interval before opening the next turn.
+    // Bounded wait prevents automatic capture if speech synthesis gets stuck.
+    const afterSpeech = (next: () => void) => {
+      const deadline = Date.now() + 30000;
+      const check = () => {
+        if (!valid()) return;
+        const tts = window.speechSynthesis;
+        if (tts && (tts.speaking || tts.pending)) {
+          if (Date.now() >= deadline) {
+            stopSession();
+            setMicNotice('Speech feedback did not finish. Start voice again when ready.');
+            return;
           }
-          return {
-            ...prev,
-            voiceState: 'Clarification',
-            spokenFeedback: msg,
-            consecutiveFailures: failures,
-          };
-        });
-      },
-      onEnd: () => {
-        setState((prev) =>
-          prev.voiceState === 'Listening' ? { ...prev, voiceState: 'Idle' } : prev
-        );
-      },
-    });
-  }, [runCommand, sensory, speechProvider, state.voiceState]);
+          retryRef.current = window.setTimeout(check, 100);
+        } else {
+          retryRef.current = window.setTimeout(() => { if (valid()) next(); }, 450);
+        }
+      };
+      retryRef.current = window.setTimeout(check, 450);
+    };
+    const listen = () => {
+      if (!valid()) return;
+      let transcript: string | null = null;
+      let error: SpeechRecognitionErrorPayload | null = null;
+      void speechProvider.start('en-IN', {
+        onStart: () => { if (valid()) setState(prev => ({ ...prev, voiceState: 'Listening' })); },
+        onResult: payload => { if (valid() && payload.isFinal) transcript = payload.transcript; },
+        onError: err => { if (valid()) error = err; },
+        onEnd: () => {
+          if (!valid()) return;
+          if (transcript) {
+            failures = 0;
+            const command = transcript.trim();
+            if (/^(?:please )?(?:stop(?: listening| voice(?: session)?)?|end (?:the )?(?:session|voice session)|pause(?: listening)?|quiet)[.!?]?$/i.test(command)) {
+              stopSession();
+              setMicNotice('Voice session ended. Start voice to resume.');
+              sensoryEngine.speak('Voice session ended.', sensoryRef.current);
+              return;
+            }
+            const outcome = dispatchSpatialCommand(stateRef.current, command);
+            stateRef.current = outcome.state;
+            setState(outcome.state);
+            if (outcome.cue) sensoryEngine.playCue(outcome.cue, sensoryRef.current);
+            if (outcome.pauseSpeechOnly || outcome.suggestKeyboardInput) {
+              stopSession();
+              if (outcome.suggestKeyboardInput) {
+                setMicNotice(outcome.spoken);
+                sensoryEngine.speak(outcome.spoken, sensoryRef.current);
+                window.setTimeout(() => commandInputRef.current?.focus(), 50);
+              }
+              return;
+            }
+            sensoryEngine.speak(outcome.spoken, sensoryRef.current);
+            afterSpeech(listen);
+            return;
+          }
+          failures += 1;
+          const message = error?.message ?? 'No command was recognized. Please repeat.';
+          const retryable = error?.code === 'no-speech' || error?.code === 'timeout';
+          if (!retryable || failures >= 2) {
+            stopSession();
+            setMicNotice(message + ' Voice session ended. Use Start voice or the command input.');
+            sensoryEngine.speak(message + ' Voice session ended.', sensoryRef.current);
+            window.setTimeout(() => commandInputRef.current?.focus(), 50);
+            return;
+          }
+          setMicNotice(message);
+          setState(prev => ({ ...prev, voiceState: 'Clarification', spokenFeedback: message }));
+          sensoryEngine.speak(message, sensoryRef.current);
+          afterSpeech(listen);
+        },
+      });
+    };
+    sensoryEngine.pauseSpeech();
+    const opening = stateRef.current.view === 'landing'
+      ? dispatchSpatialCommand(stateRef.current, 'start exploring')
+      : null;
+    const welcome = 'Voice session started. Say a scene name, describe this scene, or find an object. Say stop listening to end.';
+    if (opening) {
+      const next = { ...opening.state, spokenFeedback: welcome };
+      stateRef.current = next;
+      setState(next);
+    } else {
+      setState(prev => ({ ...prev, spokenFeedback: welcome }));
+    }
+    sensoryEngine.speak(welcome, sensoryRef.current);
+    afterSpeech(listen);
+  }, [speechProvider, stopSession]);
+
+  useEffect(() => {
+    const onHidden = () => { if (document.hidden && activeRef.current) stopSession(); };
+    document.addEventListener('visibilitychange', onHidden);
+    return () => {
+      document.removeEventListener('visibilitychange', onHidden);
+      activeRef.current = false;
+      sessionRef.current += 1;
+      if (retryRef.current !== null) window.clearTimeout(retryRef.current);
+      speechProvider.stop();
+      sensoryEngine.pauseSpeech();
+    };
+  }, [speechProvider, stopSession]);
+
+  useEffect(() => {
+    if ((settingsOpen || calibrationOpen || sensory.screenReaderMode) && activeRef.current) {
+      stopSession();
+      setMicNotice('Voice session stopped. Use the command input or restart voice after closing settings.');
+    }
+  }, [settingsOpen, calibrationOpen, sensory.screenReaderMode, stopSession]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -186,7 +276,7 @@ export function App() {
             <button
               type="button"
               className="btn"
-              onClick={() => setState((p) => ({ ...p, view: 'landing' }))}
+              onClick={() => { stopSession(); setState((p) => ({ ...p, view: 'landing' })); }}
             >
               Overview
             </button>
@@ -223,6 +313,9 @@ export function App() {
                   onClick={() => runCommand('start exploring')}
                 >
                   Start exploring
+                </button>
+                <button type="button" className="btn btn-primary btn-mic" onClick={handleToggleMic}>
+                  Start with voice
                 </button>
                 <button
                   type="button"
@@ -430,14 +523,14 @@ export function App() {
                     type="button"
                     className={`btn btn-mic ${state.voiceState === 'Listening' ? 'btn-listening' : 'btn-primary'}`}
                     onClick={() => void handleToggleMic()}
-                    aria-pressed={state.voiceState === 'Listening'}
+                    aria-pressed={sessionActive}
                   >
-                    {state.voiceState === 'Listening' ? 'Listening… (Alt+M)' : 'Speak Command (Alt+M)'}
+                    {sessionActive ? (state.voiceState === 'Listening' ? 'Listening… Stop voice (Alt+M)' : 'Voice session active · Stop voice (Alt+M)') : 'Start voice (Alt+M)'}
                   </button>
                   <button type="button" className="btn" onClick={() => runCommand('repeat')}>
                     Repeat (Alt+R)
                   </button>
-                  <button type="button" className="btn" onClick={() => runCommand('stop')}>
+                  <button type="button" className="btn" onClick={() => { stopSession(); runCommand('stop'); }}>
                     Stop
                   </button>
                 </div>
